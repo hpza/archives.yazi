@@ -352,8 +352,8 @@ end
 -- Yazi context access functions
 local get_selected_files = ya.sync(function()
 	local paths = {}
-	for _, u in pairs(cx.active.selected) do
-		paths[#paths + 1] = tostring(u)
+	for _, f in pairs(cx.active.selected) do
+		paths[#paths + 1] = tostring(f.url)
 	end
 	if #paths == 0 and cx.active.current.hovered then
 		paths[1] = tostring(cx.active.current.hovered.url)
@@ -387,7 +387,13 @@ local function build_single_file_compression_command(compression_tool, flags, ar
 		return {
 			"sh",
 			"-c",
-			compression_tool .. " " .. flags_str .. " '" .. files[1] .. "' > '" .. archive_name .. "'",
+			compression_tool
+				.. " "
+				.. flags_str
+				.. " "
+				.. ya.quote(files[1])
+				.. " > "
+				.. ya.quote(archive_name),
 		}
 	end
 
@@ -489,9 +495,9 @@ local function build_extraction_command(archive_path, output_dir)
 		local compression_tool, compression_flags = find_available_tool_group(format_config.compression)
 		if compression_tool and is_command_available("tar") then
 			local cmd = { "sh", "-c" }
-			local pipe_cmd = compression_tool .. " -dc '" .. archive_path .. "' | tar -xf -"
+			local pipe_cmd = compression_tool .. " -dc " .. ya.quote(archive_path) .. " | tar -xf -"
 			if output_dir then
-				pipe_cmd = pipe_cmd .. " -C '" .. output_dir .. "'"
+				pipe_cmd = pipe_cmd .. " -C " .. ya.quote(output_dir)
 			end
 			table.insert(cmd, pipe_cmd)
 			ya.dbg("build_extraction_command: pipe command: " .. pipe_cmd)
@@ -564,7 +570,7 @@ local function build_extraction_command(archive_path, output_dir)
 end
 
 -- Core operations
-local function execute_command_safely(cmd)
+local function execute_command_safely(cmd, cwd)
 	if not cmd or #cmd == 0 then
 		ya.dbg("execute_command_safely: no command to execute")
 		return false, "No command to execute"
@@ -576,7 +582,12 @@ local function execute_command_safely(cmd)
 		args[#args + 1] = cmd[i]
 	end
 
-	local output, err = Command(cmd[1]):arg(args):output()
+	local builder = Command(cmd[1]):arg(args)
+	if cwd then
+		builder = builder:cwd(cwd)
+	end
+
+	local output, err = builder:output()
 
 	if output and output.status.success then
 		ya.dbg("execute_command_safely: command succeeded")
@@ -657,7 +668,7 @@ local function compress_selected_files(archive_name, files)
 		return
 	end
 
-	local success, err = execute_command_safely(cmd)
+	local success, err = execute_command_safely(cmd, current_dir)
 
 	if success then
 		ya.dbg("compress_selected_files: compression successful")
@@ -666,7 +677,7 @@ local function compress_selected_files(archive_name, files)
 			content = "Compressed successfully",
 			timeout = 4,
 		})
-		ya.mgr_emit("refresh", {})
+		ya.emit("refresh", {})
 	else
 		ya.dbg("compress_selected_files: compression failed: " .. err)
 		ya.notify({
@@ -692,6 +703,8 @@ local function extract_selected_files(files, output_dir)
 		return
 	end
 
+	local current_dir = get_current_directory()
+
 	for _, file in ipairs(files) do
 		ya.dbg("extract_selected_files: processing " .. file)
 		local cmd = build_extraction_command(file, output_dir)
@@ -706,7 +719,7 @@ local function extract_selected_files(files, output_dir)
 			goto continue
 		end
 
-		local success, err = execute_command_safely(cmd)
+		local success, err = execute_command_safely(cmd, current_dir)
 
 		if success then
 			ya.dbg("extract_selected_files: extraction successful for " .. file)
@@ -727,7 +740,7 @@ local function extract_selected_files(files, output_dir)
 
 		::continue::
 	end
-	ya.mgr_emit("refresh", {})
+	ya.emit("refresh", {})
 end
 
 local function show_usage()
